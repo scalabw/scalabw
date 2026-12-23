@@ -1,6 +1,10 @@
 // GitHub GraphQL client: gathers everything game.ts needs into one `Stats` object.
-// Uses only global fetch. Works with the Actions GITHUB_TOKEN (public data); a PAT with
-// read:user lets private contributions count too.
+// Uses only global fetch.
+//
+// Tokens: the Actions GITHUB_TOKEN is scoped to one repo, so GitHub refuses most user-level
+// fields ("Resource not accessible by integration"). Only the contribution calendar is
+// required; every other piece is fetched separately and degrades to a sensible fallback.
+// A read-only fine-grained PAT (RACCOON_TOKEN) unlocks the rest, including private repos.
 import type { DayCount, PullRequestInfo, RepoInfo, Stats } from './types.js';
 import { addDays, localParts, startOfLocalDay } from './time.js';
 
@@ -25,102 +29,34 @@ async function gql<T>(token: string, query: string, variables: Record<string, un
     },
     body: JSON.stringify({ query, variables }),
   });
-  if (!res.ok) throw new Error(`GitHub GraphQL HTTP ${res.status}: ${(await res.text()).slice(0, 300)}`);
-  const body = (await res.json()) as { data?: T; errors?: Array<{ message: string }> };
-  if (body.errors?.length) throw new Error(`GitHub GraphQL: ${body.errors.map((e) => e.message).join('; ')}`);
-  if (!body.data) throw new Error('GitHub GraphQL: empty response');
+  if (!res.ok) throw new Error(`HTTP ${res.status}: ${(await res.text()).slice(0, 300)}`);
+  const body = (await res.json()) as { data?: T; errors?: Array<{ message: string; path?: string[] }> };
+  if (body.errors?.length) {
+    const msgs = [...new Set(body.errors.map((e) => `${e.message}${e.path ? ` (${e.path.join('.')})` : ''}`))];
+    throw new Error(msgs.slice(0, 3).join('; '));
+  }
+  if (!body.data) throw new Error('empty response');
   return body.data;
 }
 
-const MAIN_QUERY = /* GraphQL */ `
-  query Raccoon($login: String!, $yearFrom: DateTime!, $now: DateTime!, $from24: DateTime!,
-                $todayFrom: DateTime!, $from30: DateTime!, $fromWeek: DateTime!) {
-    user(login: $login) {
-      id
-      year: contributionsCollection(from: $yearFrom, to: $now) {
-        contributionCalendar { weeks { contributionDays { date contributionCount } } }
-        pullRequestReviewContributions(first: 100, orderBy: { direction: ASC }) { nodes { occurredAt } }
-        issueContributions(first: 100, orderBy: { direction: ASC }) { nodes { occurredAt } }
-        commitContributionsByRepository(maxRepositories: 10) {
-          repository { name owner { login } }
-        }
-      }
-      last24: contributionsCollection(from: $from24, to: $now) {
-        totalCommitContributions totalIssueContributions totalPullRequestContributions
-        totalPullRequestReviewContributions totalRepositoryContributions restrictedContributionsCount
-      }
-      today: contributionsCollection(from: $todayFrom, to: $now) { totalCommitContributions restrictedContributionsCount }
-      month: contributionsCollection(from: $from30, to: $now) {
-        commitContributionsByRepository(maxRepositories: 25) {
-          repository { primaryLanguage { name } } contributions { totalCount }
-        }
-      }
-      week: contributionsCollection(from: $fromWeek, to: $now) {
-        commitContributionsByRepository(maxRepositories: 25) {
-          repository { primaryLanguage { name } } contributions { totalCount }
-        }
-      }
-      allPublic: repositories(privacy: PUBLIC, ownerAffiliations: OWNER) { totalCount }
-      recent: repositories(first: 15, ownerAffiliations: [OWNER, COLLABORATOR, ORGANIZATION_MEMBER],
-                           orderBy: { field: PUSHED_AT, direction: DESC }) {
-        nodes { name owner { login } pushedAt }
-      }
-      repositories(first: 100, privacy: PUBLIC, ownerAffiliations: OWNER, isFork: false,
-                   orderBy: { field: CREATED_AT, direction: ASC }) {
-        nodes {
-          name createdAt stargazerCount forkCount primaryLanguage { name }
-          stargazers(first: 10, orderBy: { field: STARRED_AT, direction: ASC }) { edges { starredAt } }
-          forks(first: 5, orderBy: { field: CREATED_AT, direction: ASC }) { nodes { createdAt } }
-        }
-      }
-      pullRequests(first: 100, orderBy: { field: CREATED_AT, direction: DESC }) {
-        nodes { createdAt mergedAt additions deletions }
-      }
-    }
+/** Run an optional query; on failure log what was skipped and use the fallback. */
+async function optional<T>(what: string, run: () => Promise<T>, fallback: T): Promise<T> {
+  try {
+    return await run();
+  } catch (err) {
+    console.warn(`skipping ${what}: ${err instanceof Error ? err.message : err}`);
+    return fallback;
   }
-`;
+}
 
 interface ByRepo {
-  repository: { primaryLanguage: { name: string } | null };
+  repository: { name: string; owner: { login: string }; primaryLanguage: { name: string } | null };
   contributions: { totalCount: number };
 }
 
-interface MainData {
-  user: {
-    id: string;
-    year: {
-      contributionCalendar: { weeks: Array<{ contributionDays: Array<{ date: string; contributionCount: number }> }> };
-      pullRequestReviewContributions: { nodes: Array<{ occurredAt: string }> };
-      issueContributions: { nodes: Array<{ occurredAt: string }> };
-      commitContributionsByRepository: Array<{ repository: { name: string; owner: { login: string } } }>;
-    };
-    last24: {
-      totalCommitContributions: number;
-      totalIssueContributions: number;
-      totalPullRequestContributions: number;
-      totalPullRequestReviewContributions: number;
-      totalRepositoryContributions: number;
-      restrictedContributionsCount: number;
-    };
-    today: { totalCommitContributions: number; restrictedContributionsCount: number };
-    recent: { nodes: Array<{ name: string; owner: { login: string }; pushedAt: string | null }> };
-    month: { commitContributionsByRepository: ByRepo[] };
-    week: { commitContributionsByRepository: ByRepo[] };
-    allPublic: { totalCount: number };
-    repositories: {
-      nodes: Array<{
-        name: string;
-        createdAt: string;
-        stargazerCount: number;
-        forkCount: number;
-        primaryLanguage: { name: string } | null;
-        stargazers: { edges: Array<{ starredAt: string }> };
-        forks: { nodes: Array<{ createdAt: string }> };
-      }>;
-    };
-    pullRequests: { nodes: Array<{ createdAt: string; mergedAt: string | null; additions: number; deletions: number }> };
-  } | null;
-}
+const BY_REPO = `commitContributionsByRepository(maxRepositories: 25) {
+  repository { name owner { login } primaryLanguage { name } } contributions { totalCount }
+}`;
 
 function languageWeights(rows: ByRepo[]): Record<string, number> {
   const out: Record<string, number> = {};
@@ -137,7 +73,7 @@ interface RepoCommits {
 }
 
 /**
- * The user's own commits (author timestamps) in their most active repos this year.
+ * The user's own commits (author timestamps) in the given repos since `since`.
  * This also covers private repos the token can read, which the contributions API only
  * reports as an anonymous "restricted" count.
  */
@@ -188,93 +124,218 @@ function historyWeights(repos: RepoCommits[], fromMs: number, toMs: number): Rec
 }
 
 export async function fetchStats(opts: FetchOptions): Promise<Stats> {
+  const { token, timezone } = opts;
+  const login = opts.username;
   const realNow = Date.now();
-  const todayLocal = localParts(realNow, opts.timezone).date;
+  const todayLocal = localParts(realNow, timezone).date;
   // a past --date renders as of the last minute of that local day
-  const nowMs = !opts.date || opts.date >= todayLocal ? realNow : startOfLocalDay(addDays(opts.date, 1), opts.timezone) - 60_000;
-  const today = localParts(nowMs, opts.timezone).date;
+  const nowMs =
+    !opts.date || opts.date >= todayLocal ? realNow : startOfLocalDay(addDays(opts.date, 1), timezone) - 60_000;
+  const today = localParts(nowMs, timezone).date;
   const iso = (ms: number) => new Date(ms).toISOString();
+  const now = iso(nowMs);
+  const yearFrom = iso(startOfLocalDay(addDays(today, -364), timezone));
+  const todayFrom = iso(startOfLocalDay(today, timezone));
 
-  const data = await gql<MainData>(opts.token, MAIN_QUERY, {
-    login: opts.username,
-    yearFrom: iso(startOfLocalDay(addDays(today, -364), opts.timezone)),
-    now: iso(nowMs),
-    from24: iso(nowMs - DAY),
-    todayFrom: iso(startOfLocalDay(today, opts.timezone)),
-    from30: iso(nowMs - 30 * DAY),
-    fromWeek: iso(nowMs - 7 * DAY),
-  });
-  const u = data.user;
-  if (!u) throw new Error(`GitHub user not found: ${opts.username}`);
-
-  const calendar: DayCount[] = u.year.contributionCalendar.weeks
+  // ---- required: the contribution calendar
+  const core = await gql<{
+    user: {
+      id: string;
+      contributionsCollection: {
+        contributionCalendar: { weeks: Array<{ contributionDays: Array<{ date: string; contributionCount: number }> }> };
+      };
+    } | null;
+  }>(
+    token,
+    `query($login: String!, $from: DateTime!, $to: DateTime!) { user(login: $login) { id
+      contributionsCollection(from: $from, to: $to) {
+        contributionCalendar { weeks { contributionDays { date contributionCount } } } } } }`,
+    { login, from: yearFrom, to: now },
+  );
+  if (!core.user) throw new Error(`GitHub user not found: ${login}`);
+  const userId = core.user.id;
+  const calendar: DayCount[] = core.user.contributionsCollection.contributionCalendar.weeks
     .flatMap((w) => w.contributionDays)
     .map((d) => ({ date: d.date, count: d.contributionCount }))
     .sort((a, b) => a.date.localeCompare(b.date));
-
-  const l = u.last24;
-  const last24Total =
-    l.totalCommitContributions + l.totalIssueContributions + l.totalPullRequestContributions +
-    l.totalPullRequestReviewContributions + l.totalRepositoryContributions + l.restrictedContributionsCount;
   const todayCalendar = calendar.find((d) => d.date === today)?.count ?? 0;
 
-  const repos: RepoInfo[] = u.repositories.nodes.map((r) => ({
-    name: r.name,
-    createdAt: r.createdAt,
-    stars: r.stargazerCount,
-    forks: r.forkCount,
-    language: r.primaryLanguage?.name ?? null,
-    starredAt: r.stargazers.edges.map((e) => e.starredAt),
-    forkedAt: r.forks.nodes.map((f) => f.createdAt),
-  }));
+  type Totals = {
+    totalCommitContributions: number;
+    totalIssueContributions: number;
+    totalPullRequestContributions: number;
+    totalPullRequestReviewContributions: number;
+    totalRepositoryContributions: number;
+    restrictedContributionsCount: number;
+  };
+  const TOTALS = `totalCommitContributions totalIssueContributions totalPullRequestContributions
+    totalPullRequestReviewContributions totalRepositoryContributions restrictedContributionsCount`;
 
-  const pullRequests: PullRequestInfo[] = u.pullRequests.nodes.map((p) => ({
-    createdAt: p.createdAt,
-    mergedAt: p.mergedAt,
-    changedLines: p.additions + p.deletions,
-  }));
+  // ---- optional pieces, fetched in parallel
+  const [totals, activity, byRepo, owned, prs, recent] = await Promise.all([
+    optional(
+      'recent contribution totals',
+      () =>
+        gql<{ user: { last24: Totals; today: Totals } }>(
+          token,
+          `query($login: String!, $from24: DateTime!, $todayFrom: DateTime!, $to: DateTime!) { user(login: $login) {
+            last24: contributionsCollection(from: $from24, to: $to) { ${TOTALS} }
+            today: contributionsCollection(from: $todayFrom, to: $to) { ${TOTALS} } } }`,
+          { login, from24: iso(nowMs - DAY), todayFrom, to: now },
+        ).then((d) => d.user),
+      null,
+    ),
+    optional(
+      'reviews and issues',
+      () =>
+        gql<{ user: { c: { r: { nodes: Array<{ occurredAt: string }> }; i: { nodes: Array<{ occurredAt: string }> } } } }>(
+          token,
+          `query($login: String!, $from: DateTime!, $to: DateTime!) { user(login: $login) {
+            c: contributionsCollection(from: $from, to: $to) {
+              r: pullRequestReviewContributions(first: 100, orderBy: { direction: ASC }) { nodes { occurredAt } }
+              i: issueContributions(first: 100, orderBy: { direction: ASC }) { nodes { occurredAt } } } } }`,
+          { login, from: yearFrom, to: now },
+        ).then((d) => ({ reviews: d.user.c.r.nodes.map((n) => n.occurredAt), issues: d.user.c.i.nodes.map((n) => n.occurredAt) })),
+      { reviews: [] as string[], issues: [] as string[] },
+    ),
+    optional(
+      'commits by repository',
+      () =>
+        gql<{ user: { year: { [k: string]: ByRepo[] }; month: { [k: string]: ByRepo[] }; week: { [k: string]: ByRepo[] } } }>(
+          token,
+          `query($login: String!, $year: DateTime!, $from30: DateTime!, $fromWeek: DateTime!, $to: DateTime!) { user(login: $login) {
+            year: contributionsCollection(from: $year, to: $to) { ${BY_REPO} }
+            month: contributionsCollection(from: $from30, to: $to) { ${BY_REPO} }
+            week: contributionsCollection(from: $fromWeek, to: $to) { ${BY_REPO} } } }`,
+          { login, year: yearFrom, from30: iso(nowMs - 30 * DAY), fromWeek: iso(nowMs - 7 * DAY), to: now },
+        ).then((d) => ({
+          year: d.user.year.commitContributionsByRepository,
+          month: d.user.month.commitContributionsByRepository,
+          week: d.user.week.commitContributionsByRepository,
+        })),
+      { year: [] as ByRepo[], month: [] as ByRepo[], week: [] as ByRepo[] },
+    ),
+    optional(
+      'repositories',
+      () =>
+        gql<{
+          user: {
+            all: { totalCount: number };
+            repositories: {
+              nodes: Array<{
+                name: string;
+                createdAt: string;
+                stargazerCount: number;
+                forkCount: number;
+                primaryLanguage: { name: string } | null;
+                stargazers: { edges: Array<{ starredAt: string }> };
+                forks: { nodes: Array<{ createdAt: string }> };
+              }>;
+            };
+          };
+        }>(
+          token,
+          `query($login: String!) { user(login: $login) {
+            all: repositories(privacy: PUBLIC, ownerAffiliations: OWNER) { totalCount }
+            repositories(first: 100, privacy: PUBLIC, ownerAffiliations: OWNER, isFork: false,
+                         orderBy: { field: CREATED_AT, direction: ASC }) {
+              nodes {
+                name createdAt stargazerCount forkCount primaryLanguage { name }
+                stargazers(first: 10, orderBy: { field: STARRED_AT, direction: ASC }) { edges { starredAt } }
+                forks(first: 5, orderBy: { field: CREATED_AT, direction: ASC }) { nodes { createdAt } } } } } }`,
+          { login },
+        ).then((d) => ({
+          count: d.user.all.totalCount,
+          repos: d.user.repositories.nodes.map(
+            (r): RepoInfo => ({
+              name: r.name,
+              createdAt: r.createdAt,
+              stars: r.stargazerCount,
+              forks: r.forkCount,
+              language: r.primaryLanguage?.name ?? null,
+              starredAt: r.stargazers.edges.map((e) => e.starredAt),
+              forkedAt: r.forks.nodes.map((f) => f.createdAt),
+            }),
+          ),
+        })),
+      { count: 0, repos: [] as RepoInfo[] },
+    ),
+    optional(
+      'pull requests',
+      () =>
+        gql<{ user: { pullRequests: { nodes: Array<{ createdAt: string; mergedAt: string | null; additions: number; deletions: number }> } } }>(
+          token,
+          `query($login: String!) { user(login: $login) {
+            pullRequests(first: 100, orderBy: { field: CREATED_AT, direction: DESC }) {
+              nodes { createdAt mergedAt additions deletions } } } }`,
+          { login },
+        ).then((d) =>
+          d.user.pullRequests.nodes.map(
+            (p): PullRequestInfo => ({ createdAt: p.createdAt, mergedAt: p.mergedAt, changedLines: p.additions + p.deletions }),
+          ),
+        ),
+      [] as PullRequestInfo[],
+    ),
+    optional(
+      'recently pushed repositories',
+      () =>
+        gql<{ user: { repositories: { nodes: Array<{ name: string; owner: { login: string }; pushedAt: string | null }> } } }>(
+          token,
+          `query($login: String!) { user(login: $login) {
+            repositories(first: 15, ownerAffiliations: [OWNER, COLLABORATOR, ORGANIZATION_MEMBER],
+                         orderBy: { field: PUSHED_AT, direction: DESC }) {
+              nodes { name owner { login } pushedAt } } } }`,
+          { login },
+        ).then((d) => d.user.repositories.nodes),
+      [] as Array<{ name: string; owner: { login: string }; pushedAt: string | null }>,
+    ),
+  ]);
 
-  // repos to read history from: where the contributions API says we committed, plus
-  // recently pushed repos (private ones never show up in the contributions breakdown)
+  // ---- commit history: where the contributions API says we committed, plus recently
+  // pushed repos (private ones never show up in the contributions breakdown)
   const yearAgo = nowMs - 365 * DAY;
   const candidates = new Map<string, { owner: string; name: string }>();
-  for (const c of u.year.commitContributionsByRepository) {
+  for (const c of byRepo.year) {
     candidates.set(`${c.repository.owner.login}/${c.repository.name}`, { owner: c.repository.owner.login, name: c.repository.name });
   }
-  for (const r of u.recent.nodes) {
+  for (const r of recent) {
     if (r.pushedAt && Date.parse(r.pushedAt) >= yearAgo) candidates.set(`${r.owner.login}/${r.name}`, { owner: r.owner.login, name: r.name });
   }
-  let repoCommits: RepoCommits[] = [];
-  try {
-    repoCommits = await fetchRepoCommits(opts.token, u.id, iso(yearAgo), [...candidates.values()].slice(0, 15));
-  } catch (err) {
-    // history refines the picture but isn't essential; don't fail the whole render over it
-    console.warn(`commit history unavailable: ${err instanceof Error ? err.message : err}`);
-  }
+  const repoCommits = await optional(
+    'commit history',
+    () => fetchRepoCommits(token, userId, iso(yearAgo), [...candidates.values()].slice(0, 15)),
+    [] as RepoCommits[],
+  );
   const commitTimes = repoCommits.flatMap((r) => r.times).filter((t) => Date.parse(t) <= nowMs);
-  const historyToday = commitTimes.filter((t) => localParts(t, opts.timezone).date === today).length;
+  const historyToday = commitTimes.filter((t) => localParts(t, timezone).date === today).length;
+
+  // ---- derived numbers, with fallbacks when a piece was unavailable
+  const sum = (t: Totals) =>
+    t.totalCommitContributions + t.totalIssueContributions + t.totalPullRequestContributions +
+    t.totalPullRequestReviewContributions + t.totalRepositoryContributions + t.restrictedContributionsCount;
+  // the API buckets some contribution types by day; never report less than today's calendar
+  const contributionsLast24h = Math.max(totals ? sum(totals.last24) : 0, todayCalendar);
   // best available count of today's commits; private work we can't break down counts as commits
-  let commitsToday = Math.max(u.today.totalCommitContributions, historyToday);
-  if (commitsToday === 0) commitsToday = u.today.restrictedContributionsCount;
+  let commitsToday = Math.max(totals?.today.totalCommitContributions ?? 0, historyToday);
+  if (commitsToday === 0) commitsToday = totals ? totals.today.restrictedContributionsCount : todayCalendar;
 
   const pick = (api: Record<string, number>, from: number) =>
     Object.keys(api).length ? api : historyWeights(repoCommits, from, nowMs);
 
   return {
-    username: opts.username,
-    timezone: opts.timezone,
-    now: iso(nowMs),
+    username: login,
+    timezone,
+    now,
     calendar,
-    // the API buckets some contribution types by day; never report less than today's calendar
-    contributionsLast24h: Math.max(last24Total, todayCalendar),
+    contributionsLast24h,
     commitsToday,
-    languages30d: pick(languageWeights(u.month.commitContributionsByRepository), nowMs - 30 * DAY),
-    languagesWeek: pick(languageWeights(u.week.commitContributionsByRepository), nowMs - 7 * DAY),
-    publicRepoCount: u.allPublic.totalCount,
-    repos,
-    pullRequests,
-    reviewDates: u.year.pullRequestReviewContributions.nodes.map((n) => n.occurredAt),
-    issueDates: u.year.issueContributions.nodes.map((n) => n.occurredAt),
+    languages30d: pick(languageWeights(byRepo.month), nowMs - 30 * DAY),
+    languagesWeek: pick(languageWeights(byRepo.week), nowMs - 7 * DAY),
+    publicRepoCount: owned.count,
+    repos: owned.repos,
+    pullRequests: prs,
+    reviewDates: activity.reviews,
+    issueDates: activity.issues,
     commitTimes,
   };
 }
