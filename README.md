@@ -33,7 +33,7 @@
 
 <!-- raccoon:start -->
 <p align="center">
-  <img src="raccoon/assets/raccoon.svg" width="840" alt="Raccoon roguelite for scalabw. A pixel-art raccoon crawls today's dungeon in the Azure Crypt: 5 rooms, 3 bugs to fight, 0 chests. TypeScript Tinkerer, level 29. HP 3/3, floor 3, run #53, 52 deaths. Relics: Trash Panda's Hoard, Weekend Forager, Feast Day, Shiny Thing." />
+  <img src="raccoon/assets/raccoon.svg" width="840" alt="Raccoon roguelite for scalabw. A pixel-art raccoon crawls today's dungeon in the Azure Crypt: 5 rooms, 5 bugs to fight, 0 chests. TypeScript Tinkerer, level 29. HP 3/3, floor 3, run #53, 52 deaths. Relics: Trash Panda's Hoard, Midnight Snack, Weekend Forager, Feast Day." />
 </p>
 <!-- raccoon:end -->
 
