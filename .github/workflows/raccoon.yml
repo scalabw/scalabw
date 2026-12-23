@@ -1,0 +1,55 @@
+name: Raccoon Roguelite
+
+on:
+  schedule:
+    - cron: '17 */6 * * *' # every 6 hours (off the hour to dodge the cron rush)
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: raccoon
+  cancel-in-progress: false
+
+defaults:
+  run:
+    working-directory: raccoon
+
+jobs:
+  render:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: raccoon/package-lock.json
+
+      - run: npm ci
+      - run: npm run build
+      - run: npm test
+
+      - name: Render today's run
+        run: npm run render -- --out assets/raccoon.svg --readme ../README.md
+        env:
+          # The default token only sees public repos. Add a RACCOON_TOKEN secret (fine-grained,
+          # read-only Contents + Metadata on all repos) so private work counts too.
+          GITHUB_TOKEN: ${{ secrets.RACCOON_TOKEN || secrets.GITHUB_TOKEN }}
+          RACCOON_USER: ${{ github.repository_owner }}
+
+      - name: Commit if changed
+        run: |
+          git add assets/raccoon.svg ../README.md
+          if git diff --cached --quiet; then
+            echo "No changes."
+            exit 0
+          fi
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git commit -m "chore(raccoon): update today's run"
+          git pull --rebase --autostash
+          git push

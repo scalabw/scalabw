@@ -29,6 +29,44 @@
 
 ---
 
+## 🦝 Raccoon Roguelite
+
+<!-- raccoon:start -->
+<p align="center">
+  <img src="raccoon/assets/raccoon.svg" width="840" alt="Raccoon roguelite for scalabw. A pixel-art raccoon crawls today's dungeon in the Azure Crypt: 4 rooms, 1 bug to fight, 0 chests. TypeScript Tinkerer, level 29. HP 3/3, floor 3, run #53, 52 deaths. Relics: Trash Panda's Hoard, Midnight Snack, Weekend Forager, Feast Day." />
+</p>
+<!-- raccoon:end -->
+
+<details>
+<summary>How to read the raccoon</summary>
+
+Every day my GitHub activity generates a new dungeon. The seed is the date plus my username, so the layout changes daily but stays the same all day.
+
+- **Rooms** (3 to 8) scale with my contributions in the last 24 hours. **Bugs** are today's commits, **chests** are pull requests opened or merged today.
+- A **boss room** appears when today ranks in my top 10% of active days this year.
+- **Floor** is my current streak in days. **HP** drops by a third for each missed day. **Run** counts the streaks I've started this year, and **deaths** counts the streaks I've broken.
+- My **class** comes from my top language over the last 30 days, and the **biome** comes from my top language this week.
+- No activity today means the raccoon naps by the campfire. If I missed yesterday, there's a tombstone.
+
+| Relic | Effect |
+|---|---|
+| Midnight Snack | 10+ commits between midnight and 4am. +1 night vision, -1 sleep. |
+| Shiny Thing | One of your repos reached 10 stars. Must. Touch. It. |
+| Trash Panda's Hoard | 20+ public repos. Nothing is ever thrown away. |
+| Cursed Merge | A PR with 1000+ changed lines. It whispers in the night. |
+| Polyglot Pelt | Repos in 5+ languages. Fluent in every kind of garbage. |
+| Unbroken Lid | A 30-day streak. The lid stays on. The raccoon stays in. |
+| Rubber Duck | 25+ code reviews. Every line quack-checked. |
+| Squeaky Wheel | 10+ issues opened. Gets the grease. Gets the snacks. |
+| Weekend Forager | Contributed on 10+ weekend days. Rest is for possums. |
+| Feast Day | 30+ contributions in a single day. Belly full, bins empty. |
+| Fork in the Road | A repo of yours was forked 5+ times. Others follow the scent. |
+| Bottlecap Crown | 1000+ contributions in a year. Royalty of the alley. |
+
+</details>
+
+---
+
 ## 🔗 Connect with Me
 
 <div align="center">
