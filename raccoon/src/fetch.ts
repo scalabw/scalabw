@@ -228,8 +228,6 @@ export async function fetchStats(opts: FetchOptions): Promise<Stats> {
                 stargazerCount: number;
                 forkCount: number;
                 primaryLanguage: { name: string } | null;
-                stargazers: { edges: Array<{ starredAt: string }> };
-                forks: { nodes: Array<{ createdAt: string }> };
               }>;
             };
           };
@@ -240,9 +238,7 @@ export async function fetchStats(opts: FetchOptions): Promise<Stats> {
             repositories(first: 100, privacy: PUBLIC, ownerAffiliations: OWNER, isFork: false,
                          orderBy: { field: CREATED_AT, direction: ASC }) {
               nodes {
-                name createdAt stargazerCount forkCount primaryLanguage { name }
-                stargazers(first: 10, orderBy: { field: STARRED_AT, direction: ASC }) { edges { starredAt } }
-                forks(first: 5, orderBy: { field: CREATED_AT, direction: ASC }) { nodes { createdAt } } } } } }`,
+                name createdAt stargazerCount forkCount primaryLanguage { name } } } } }`,
           { login },
         ).then((d) => ({
           count: d.user.all.totalCount,
@@ -253,8 +249,8 @@ export async function fetchStats(opts: FetchOptions): Promise<Stats> {
               stars: r.stargazerCount,
               forks: r.forkCount,
               language: r.primaryLanguage?.name ?? null,
-              starredAt: r.stargazers.edges.map((e) => e.starredAt),
-              forkedAt: r.forks.nodes.map((f) => f.createdAt),
+              starredAt: [],
+              forkedAt: [],
             }),
           ),
         })),
@@ -290,6 +286,35 @@ export async function fetchStats(opts: FetchOptions): Promise<Stats> {
       [] as Array<{ name: string; owner: { login: string }; pushedAt: string | null }>,
     ),
   ]);
+
+  // ---- when the 10th star / 5th fork happened, for relic dates (only for repos that qualify;
+  // the Actions token can't read stargazers, so relics fall back to the repo's creation date)
+  const notable = owned.repos.filter((r) => r.stars >= 10 || r.forks >= 5).slice(0, 20);
+  if (notable.length) {
+    await optional(
+      'star and fork dates',
+      async () => {
+        const vars: Record<string, unknown> = { owner: login };
+        const decls = ['$owner: String!'];
+        const fields = notable.map((r, i) => {
+          vars[`n${i}`] = r.name;
+          decls.push(`$n${i}: String!`);
+          return `r${i}: repository(owner: $owner, name: $n${i}) {
+            stargazers(first: 10, orderBy: { field: STARRED_AT, direction: ASC }) { edges { starredAt } }
+            forks(first: 5, orderBy: { field: CREATED_AT, direction: ASC }) { nodes { createdAt } } }`;
+        });
+        type Dates = { stargazers: { edges: Array<{ starredAt: string }> }; forks: { nodes: Array<{ createdAt: string }> } } | null;
+        const data = await gql<Record<string, Dates>>(token, `query(${decls.join(', ')}) { ${fields.join('\n')} }`, vars);
+        notable.forEach((r, i) => {
+          const d = data[`r${i}`];
+          if (!d) return;
+          r.starredAt = d.stargazers.edges.map((e) => e.starredAt);
+          r.forkedAt = d.forks.nodes.map((f) => f.createdAt);
+        });
+      },
+      undefined,
+    );
+  }
 
   // ---- commit history: where the contributions API says we committed, plus recently
   // pushed repos (private ones never show up in the contributions breakdown)
