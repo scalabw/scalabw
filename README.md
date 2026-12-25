@@ -33,7 +33,7 @@
 
 <!-- raccoon:start -->
 <p align="center">
-  <img src="raccoon/assets/raccoon.svg" width="840" alt="Raccoon roguelite for scalabw. A tombstone reads: run #53 ended on floor 3. A ghostly raccoon floats nearby. TypeScript Tinkerer, level 29. HP 2/3, floor 0, run #53, 53 deaths. Relics: Trash Panda's Hoard, Midnight Snack, Weekend Forager, Feast Day." />
+  <img src="raccoon/assets/raccoon.svg" width="840" alt="Raccoon roguelite for scalabw. No activity in the last 24 hours: the raccoon is asleep at a campfire beside a trash can, resting. TypeScript Tinkerer, level 29. HP 1/3, floor 0, run #52, 52 deaths. Relics: Trash Panda's Hoard, Midnight Snack, Weekend Forager, Feast Day." />
 </p>
 <!-- raccoon:end -->
 
